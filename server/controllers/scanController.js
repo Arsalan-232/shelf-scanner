@@ -2,7 +2,8 @@ import { pool } from "../config/db.js";
 import { extractTextFromImage } from "../services/ocrService.js";
 import { analyzeOcrText, analyzeImage } from "../services/geminiService.js";
 
-// If OCR returns fewer characters than this, we let Gemini read the image itself.
+// OCR can return plenty of text from a book cover while still missing its title.
+// If OCR-based analysis finds no books, retry with Gemini Vision on the original image.
 const MIN_OCR_CHARS = 25;
 
 export async function createScan(req, res) {
@@ -15,20 +16,38 @@ export async function createScan(req, res) {
   try {
     let method = "ocr+gemini";
     let rawText = "";
-    let result;
+    let result = { books: [], recommendations: [] };
 
     try {
       rawText = await extractTextFromImage(buffer);
+      console.log(`OCR completed for "${originalname}" (${rawText.length} characters).`);
     } catch (err) {
-      console.warn("OCR failed, falling back to Gemini vision:", err.message);
+      console.warn("OCR failed; using Gemini Vision:", err.message);
     }
 
     if (rawText.length >= MIN_OCR_CHARS) {
-      result = await analyzeOcrText(rawText);
-    } else {
-      method = "gemini-vision";
-      result = await analyzeImage(buffer, mimetype);
+      try {
+        result = await analyzeOcrText(rawText);
+      } catch (err) {
+        console.warn("Gemini OCR-text analysis failed; using Gemini Vision:", err.message);
+      }
     }
+
+    // Always give the original image a chance when OCR is too short, analysis
+    // fails, or OCR text produces no recognizable titles (common with covers).
+    if (!result.books.length) {
+      method = rawText.length >= MIN_OCR_CHARS
+        ? "ocr+gemini+vision-fallback"
+        : "gemini-vision";
+      console.log(`No titles found from OCR for "${originalname}"; trying Gemini Vision.`);
+      const visionResult = await analyzeImage(buffer, mimetype);
+      result = {
+        books: visionResult.books,
+        recommendations: visionResult.recommendations,
+      };
+    }
+
+    console.log(`Scan completed for "${originalname}": ${result.books.length} book(s) detected using ${method}.`);
 
     const saved = await saveScan({
       imageName: originalname,
@@ -40,8 +59,10 @@ export async function createScan(req, res) {
 
     res.status(201).json(saved);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.message || "Scan failed." });
+    console.error("Scan failed:", err);
+    res.status(500).json({
+      error: err.message || "Scan failed. Please try again with a clearer image.",
+    });
   }
 }
 
