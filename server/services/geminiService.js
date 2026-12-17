@@ -1,11 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
 
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+// Gemini 2.5 Flash was retired in October 2026. Keep the model configurable
+// so it can be changed in Render without another code deployment.
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 let client;
 function getClient() {
   if (!process.env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is not set. Add it to server/.env");
+    throw new Error("GEMINI_API_KEY is not configured on the server.");
   }
   if (!client) client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   return client;
@@ -18,17 +20,28 @@ const OUTPUT_FORMAT = `Respond with JSON only, in exactly this shape:
 }`;
 
 const RULES = `Rules:
-- "books" are the books the user already owns, as identified from the input. Fix OCR mistakes and use the real, full title when you are confident. Skip text that is clearly not a book title.
-- "recommendations" are 5 books the user does NOT already own, matched to the taste shown by the books they own. Each "reason" is one short sentence that refers to their shelf.
-- Do not invent books. If nothing readable was found, return empty arrays.`;
+- "books" are books visibly identified in the supplied shelf photo or OCR text. Correct obvious OCR mistakes, but do not guess when a title is uncertain.
+- Include only readable book titles; ignore labels, decorations, and unrelated text.
+- "recommendations" are up to 5 real books the user does NOT already own, matched to the titles that were identified. Each reason should be one short sentence.
+- Never invent owned books. If no book title can be identified confidently, return an empty books array. Recommendations may also be empty if there is not enough information.`;
 
 function parseJson(text) {
-  const cleaned = (text || "").replace(/```json|```/g, "").trim();
-  const data = JSON.parse(cleaned);
+  const cleaned = (text || "")
+    .trim()
+    .replace(/^\`\`\`(?:json)?\s*/i, "")
+    .replace(/\s*\`\`\`$/, "");
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    throw new Error("Gemini returned an unreadable response. Please try a clearer, well-lit photo.");
+  }
+  const data = JSON.parse(cleaned.slice(start, end + 1));
   return {
-    books: Array.isArray(data.books) ? data.books : [],
+    books: Array.isArray(data.books)
+      ? data.books.filter((book) => book && typeof book.title === "string" && book.title.trim())
+      : [],
     recommendations: Array.isArray(data.recommendations)
-      ? data.recommendations
+      ? data.recommendations.filter((book) => book && typeof book.title === "string" && book.title.trim())
       : [],
   };
 }
@@ -37,7 +50,14 @@ function parseJson(text) {
 export async function analyzeOcrText(rawText) {
   const response = await getClient().models.generateContent({
     model: MODEL,
-    contents: `Below is raw OCR text read from a photo of a bookshelf.\n\n"""\n${rawText}\n"""\n\n${RULES}\n${OUTPUT_FORMAT}`,
+    contents: `Below is raw OCR text read from a photo of a bookshelf. Identify only book titles supported by the text.
+
+<ocr_text>
+${rawText}
+</ocr_text>
+
+${RULES}
+${OUTPUT_FORMAT}`,
     config: { responseMimeType: "application/json" },
   });
   return parseJson(response.text);
@@ -50,7 +70,10 @@ export async function analyzeImage(buffer, mimeType) {
     contents: [
       { inlineData: { mimeType, data: buffer.toString("base64") } },
       {
-        text: `This is a photo of a bookshelf or book cover. Read the book titles visible in it.\n\n${RULES}\n${OUTPUT_FORMAT}`,
+        text: `Carefully inspect this bookshelf or book-cover photo. Read only titles that are actually visible and legible. Do not guess obscured titles.
+
+${RULES}
+${OUTPUT_FORMAT}`,
       },
     ],
     config: { responseMimeType: "application/json" },
