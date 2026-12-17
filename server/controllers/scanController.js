@@ -2,9 +2,14 @@ import { pool } from "../config/db.js";
 import { extractTextFromImage } from "../services/ocrService.js";
 import { analyzeOcrText, analyzeImage } from "../services/geminiService.js";
 
-// OCR can return plenty of text from a book cover while still missing its title.
-// If OCR-based analysis finds no books, retry with Gemini Vision on the original image.
 const MIN_OCR_CHARS = 25;
+
+function isGeminiUnavailable(err) {
+  const message = String(err?.message || err || "");
+  const status = Number(err?.status || err?.statusCode || err?.code);
+  return [408, 429, 500, 502, 503, 504].includes(status) ||
+    /UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|\b(408|429|500|502|503|504)\b/i.test(message);
+}
 
 export async function createScan(req, res) {
   if (!req.file) {
@@ -33,8 +38,6 @@ export async function createScan(req, res) {
       }
     }
 
-    // Always give the original image a chance when OCR is too short, analysis
-    // fails, or OCR text produces no recognizable titles (common with covers).
     if (!result.books.length) {
       method = rawText.length >= MIN_OCR_CHARS
         ? "ocr+gemini+vision-fallback"
@@ -60,6 +63,12 @@ export async function createScan(req, res) {
     res.status(201).json(saved);
   } catch (err) {
     console.error("Scan failed:", err);
+    if (isGeminiUnavailable(err)) {
+      return res.status(503).json({
+        error: "The book-scanning AI is temporarily busy. Please wait a moment and try again.",
+        code: "GEMINI_TEMPORARILY_UNAVAILABLE",
+      });
+    }
     res.status(500).json({
       error: err.message || "Scan failed. Please try again with a clearer image.",
     });
@@ -132,7 +141,6 @@ async function loadScan(id) {
   };
 }
 
-// Saves a scan, its books and its recommendations in one transaction.
 async function saveScan({ imageName, method, rawText, books, recommendations }) {
   const client = await pool.connect();
   try {

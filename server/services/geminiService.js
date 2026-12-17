@@ -1,8 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
 
-// Gemini 2.5 Flash was retired in October 2026. Keep the model configurable
-// so it can be changed in Render without another code deployment.
+// Keep the model configurable so it can be changed in Render without a code deployment.
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const MAX_ATTEMPTS = 3;
 
 let client;
 function getClient() {
@@ -11,6 +11,32 @@ function getClient() {
   }
   if (!client) client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   return client;
+}
+
+function isTemporaryGeminiError(err) {
+  const message = String(err?.message || err || "");
+  const status = Number(err?.status || err?.statusCode || err?.code);
+  return [408, 429, 500, 502, 503, 504].includes(status) ||
+    /UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|\b(408|429|500|502|503|504)\b/i.test(message);
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function generateContent(contents) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await getClient().models.generateContent({
+        model: MODEL,
+        contents,
+        config: { responseMimeType: "application/json" },
+      });
+    } catch (err) {
+      if (!isTemporaryGeminiError(err) || attempt >= MAX_ATTEMPTS) throw err;
+      const delay = 1000 * (2 ** (attempt - 1));
+      console.warn(`Gemini temporarily unavailable (attempt ${attempt}/${MAX_ATTEMPTS}); retrying in ${delay}ms.`);
+      await wait(delay);
+    }
+  }
 }
 
 const OUTPUT_FORMAT = `Respond with JSON only, in exactly this shape:
@@ -48,35 +74,27 @@ function parseJson(text) {
 
 /** Takes noisy OCR text and returns clean book titles plus recommendations. */
 export async function analyzeOcrText(rawText) {
-  const response = await getClient().models.generateContent({
-    model: MODEL,
-    contents: `Below is raw OCR text read from a photo of a bookshelf. Identify only book titles supported by the text.
+  const response = await generateContent(`Below is raw OCR text read from a photo of a bookshelf. Identify only book titles supported by the text.
 
 <ocr_text>
 ${rawText}
 </ocr_text>
 
 ${RULES}
-${OUTPUT_FORMAT}`,
-    config: { responseMimeType: "application/json" },
-  });
+${OUTPUT_FORMAT}`);
   return parseJson(response.text);
 }
 
 /** Fallback: let Gemini read the image directly when OCR finds too little text. */
 export async function analyzeImage(buffer, mimeType) {
-  const response = await getClient().models.generateContent({
-    model: MODEL,
-    contents: [
-      { inlineData: { mimeType, data: buffer.toString("base64") } },
-      {
-        text: `Carefully inspect this bookshelf or book-cover photo. Read only titles that are actually visible and legible. Do not guess obscured titles.
+  const response = await generateContent([
+    { inlineData: { mimeType, data: buffer.toString("base64") } },
+    {
+      text: `Carefully inspect this bookshelf or book-cover photo. Read only titles that are actually visible and legible. Do not guess obscured titles.
 
 ${RULES}
 ${OUTPUT_FORMAT}`,
-      },
-    ],
-    config: { responseMimeType: "application/json" },
-  });
+    },
+  ]);
   return parseJson(response.text);
 }
