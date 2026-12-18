@@ -27,7 +27,7 @@ export async function register(req, res) {
   const passwordBytes = Buffer.byteLength(password, "utf8");
 
   if (name.length < 2 || name.length > 80) return res.status(400).json({ error: "Name must be between 2 and 80 characters." });
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid email address." });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid email address." });
   // bcrypt only considers the first 72 UTF-8 bytes. Reject longer input to
   // prevent two different passwords from being treated as the same password.
   if (password.length < 8 || passwordBytes > 72) {
