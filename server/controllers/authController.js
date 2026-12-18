@@ -18,15 +18,22 @@ function issueSession(user) {
 }
 
 export async function register(req, res) {
-  try { ensureAuthConfig(); } catch (err) {
+  try { ensureAuthConfig(); } catch {
     return res.status(503).json({ error: "Account registration is temporarily unavailable because server authentication is not configured." });
   }
   const name = String(req.body?.name || "").trim();
   const email = String(req.body?.email || "").trim().toLowerCase();
   const password = String(req.body?.password || "");
+  const passwordBytes = Buffer.byteLength(password, "utf8");
+
   if (name.length < 2 || name.length > 80) return res.status(400).json({ error: "Name must be between 2 and 80 characters." });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid email address." });
-  if (password.length < 8 || password.length > 72) return res.status(400).json({ error: "Password must be between 8 and 72 characters." });
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid email address." });
+  // bcrypt only considers the first 72 UTF-8 bytes. Reject longer input to
+  // prevent two different passwords from being treated as the same password.
+  if (password.length < 8 || passwordBytes > 72) {
+    return res.status(400).json({ error: "Password must be at least 8 characters and no more than 72 UTF-8 bytes." });
+  }
+
   try {
     const passwordHash = await bcrypt.hash(password, 12);
     const { rows } = await pool.query(
@@ -48,6 +55,10 @@ export async function login(req, res) {
   const email = String(req.body?.email || "").trim().toLowerCase();
   const password = String(req.body?.password || "");
   if (!email || !password) return res.status(400).json({ error: "Enter your email and password." });
+  if (Buffer.byteLength(password, "utf8") > 72) {
+    return res.status(400).json({ error: "Password must be no more than 72 UTF-8 bytes." });
+  }
+
   try {
     const { rows } = await pool.query(
       "SELECT id, name, email, role, password_hash, created_at FROM users WHERE LOWER(email) = LOWER($1)",
