@@ -1,19 +1,17 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { pool } from "../config/db.js";
-import { cookieOptions } from "../middleware/auth.js";
 
 function publicUser(row) {
   return { id: row.id, name: row.name, email: row.email, role: row.role, createdAt: row.created_at };
 }
-function issueSession(user, res) {
+function issueSession(user) {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
     throw new Error("Server authentication is not configured. Set a strong JWT_SECRET environment variable.");
   }
-  const token = jwt.sign({ role: user.role }, process.env.JWT_SECRET, {
-    subject: String(user.id), expiresIn: "7d", issuer: "shelf-scanner",
+  return jwt.sign({ role: user.role }, process.env.JWT_SECRET, {
+    subject: String(user.id), expiresIn: "4h", issuer: "shelf-scanner",
   });
-  res.cookie("shelf_session", token, cookieOptions());
 }
 
 export async function register(req, res) {
@@ -29,12 +27,11 @@ export async function register(req, res) {
       "INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email, role, created_at",
       [name, email, passwordHash]
     );
-    issueSession(rows[0], res);
-    res.status(201).json({ user: publicUser(rows[0]) });
+    res.status(201).json({ user: publicUser(rows[0]), token: issueSession(rows[0]) });
   } catch (err) {
     if (err.code === "23505") return res.status(409).json({ error: "An account with this email already exists." });
     console.error("Registration failed:", err.message);
-    res.status(500).json({ error: "Could not create your account." });
+    res.status(500).json({ error: "Could not create your account. Check the server authentication configuration." });
   }
 }
 
@@ -51,8 +48,7 @@ export async function login(req, res) {
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
       return res.status(401).json({ error: "Email or password is incorrect." });
     }
-    issueSession(user, res);
-    res.json({ user: publicUser(user) });
+    res.json({ user: publicUser(user), token: issueSession(user) });
   } catch (err) {
     console.error("Login failed:", err.message);
     res.status(500).json({ error: "Could not sign in right now." });
@@ -74,6 +70,5 @@ export async function me(req, res) {
 }
 
 export function logout(_req, res) {
-  res.clearCookie("shelf_session", { ...cookieOptions(), maxAge: undefined });
   res.status(204).end();
 }
