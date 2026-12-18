@@ -5,16 +5,22 @@ import { pool } from "../config/db.js";
 function publicUser(row) {
   return { id: row.id, name: row.name, email: row.email, role: row.role, createdAt: row.created_at };
 }
-function issueSession(user) {
+function ensureAuthConfig() {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
     throw new Error("Server authentication is not configured. Set a strong JWT_SECRET environment variable.");
   }
+}
+function issueSession(user) {
+  ensureAuthConfig();
   return jwt.sign({ role: user.role }, process.env.JWT_SECRET, {
     subject: String(user.id), expiresIn: "4h", issuer: "shelf-scanner",
   });
 }
 
 export async function register(req, res) {
+  try { ensureAuthConfig(); } catch (err) {
+    return res.status(503).json({ error: "Account registration is temporarily unavailable because server authentication is not configured." });
+  }
   const name = String(req.body?.name || "").trim();
   const email = String(req.body?.email || "").trim().toLowerCase();
   const password = String(req.body?.password || "");
@@ -36,6 +42,9 @@ export async function register(req, res) {
 }
 
 export async function login(req, res) {
+  try { ensureAuthConfig(); } catch {
+    return res.status(503).json({ error: "Sign-in is temporarily unavailable because server authentication is not configured." });
+  }
   const email = String(req.body?.email || "").trim().toLowerCase();
   const password = String(req.body?.password || "");
   if (!email || !password) return res.status(400).json({ error: "Enter your email and password." });
