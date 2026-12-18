@@ -1,0 +1,79 @@
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { pool } from "../config/db.js";
+import { cookieOptions } from "../middleware/auth.js";
+
+function publicUser(row) {
+  return { id: row.id, name: row.name, email: row.email, role: row.role, createdAt: row.created_at };
+}
+function issueSession(user, res) {
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+    throw new Error("Server authentication is not configured. Set a strong JWT_SECRET environment variable.");
+  }
+  const token = jwt.sign({ role: user.role }, process.env.JWT_SECRET, {
+    subject: String(user.id), expiresIn: "7d", issuer: "shelf-scanner",
+  });
+  res.cookie("shelf_session", token, cookieOptions());
+}
+
+export async function register(req, res) {
+  const name = String(req.body?.name || "").trim();
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  if (name.length < 2 || name.length > 80) return res.status(400).json({ error: "Name must be between 2 and 80 characters." });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid email address." });
+  if (password.length < 8 || password.length > 72) return res.status(400).json({ error: "Password must be between 8 and 72 characters." });
+  try {
+    const passwordHash = await bcrypt.hash(password, 12);
+    const { rows } = await pool.query(
+      "INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email, role, created_at",
+      [name, email, passwordHash]
+    );
+    issueSession(rows[0], res);
+    res.status(201).json({ user: publicUser(rows[0]) });
+  } catch (err) {
+    if (err.code === "23505") return res.status(409).json({ error: "An account with this email already exists." });
+    console.error("Registration failed:", err.message);
+    res.status(500).json({ error: "Could not create your account." });
+  }
+}
+
+export async function login(req, res) {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  if (!email || !password) return res.status(400).json({ error: "Enter your email and password." });
+  try {
+    const { rows } = await pool.query(
+      "SELECT id, name, email, role, password_hash, created_at FROM users WHERE LOWER(email) = LOWER($1)",
+      [email]
+    );
+    const user = rows[0];
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      return res.status(401).json({ error: "Email or password is incorrect." });
+    }
+    issueSession(user, res);
+    res.json({ user: publicUser(user) });
+  } catch (err) {
+    console.error("Login failed:", err.message);
+    res.status(500).json({ error: "Could not sign in right now." });
+  }
+}
+
+export async function me(req, res) {
+  try {
+    const { rows } = await pool.query(
+      "SELECT id, name, email, role, created_at FROM users WHERE id = $1",
+      [req.user.id]
+    );
+    if (!rows[0]) return res.status(401).json({ error: "Account not found." });
+    res.json({ user: publicUser(rows[0]) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not load your account." });
+  }
+}
+
+export function logout(_req, res) {
+  res.clearCookie("shelf_session", { ...cookieOptions(), maxAge: undefined });
+  res.status(204).end();
+}
