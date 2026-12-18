@@ -1,3 +1,11 @@
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  role: "user" | "admin";
+  createdAt: string;
+}
+
 export interface Book {
   title: string;
   author: string | null;
