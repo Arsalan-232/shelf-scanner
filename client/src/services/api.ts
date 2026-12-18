@@ -15,11 +15,11 @@ async function handle<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
-const request = (path: string, init: RequestInit = {}) =>
-  fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: { ...authHeaders(), ...(init.headers || {}) },
-  });
+const request = (path: string, init: RequestInit = {}) => {
+  const headers = new Headers(authHeaders());
+  new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+  return fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+};
 
 export async function registerAccount(data: { name: string; email: string; password: string }): Promise<User> {
   const result = await handle<{ user: User; token: string }>(await request("/api/auth/register", {
