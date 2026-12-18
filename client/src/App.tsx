@@ -1,27 +1,70 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import UploadZone from "./components/UploadZone";
 import ScanResult from "./components/ScanResult";
 import History from "./components/History";
-import { fetchHistory, fetchScan, removeScan, uploadScan } from "./services/api";
-import type { Scan, ScanSummary } from "./types";
+import {
+  fetchCurrentUser, fetchHistory, fetchScan, loginAccount, logoutAccount,
+  registerAccount, removeScan, uploadScan,
+} from "./services/api";
+import type { Scan, ScanSummary, User } from "./types";
 
 export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scan, setScan] = useState<Scan | null>(null);
   const [history, setHistory] = useState<ScanSummary[]>([]);
 
   const loadHistory = useCallback(async () => {
-    try {
-      setHistory(await fetchHistory());
-    } catch {
-      /* history is optional; the error banner covers real failures */
-    }
+    try { setHistory(await fetchHistory()); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not load scan history."); }
   }, []);
 
   useEffect(() => {
-    loadHistory();
-  }, [loadHistory]);
+    fetchCurrentUser()
+      .then(setUser)
+      .catch(() => setUser(null))
+      .finally(() => setCheckingSession(false));
+  }, []);
+
+  useEffect(() => {
+    if (user) loadHistory();
+  }, [user, loadHistory]);
+
+  async function handleAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const signedIn = authMode === "register"
+        ? await registerAccount({ name, email, password })
+        : await loginAccount({ email, password });
+      setUser(signedIn);
+      setPassword("");
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "Could not sign in.");
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    try { await logoutAccount(); }
+    finally {
+      setUser(null);
+      setHistory([]);
+      setScan(null);
+      setError(null);
+    }
+  }
 
   async function handleScan(file: File) {
     setLoading(true);
@@ -31,18 +74,14 @@ export default function App() {
       loadHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
-    } finally {
-      setLoading(false);
-    }
+    } finally { setLoading(false); }
   }
 
   async function handleOpen(id: number) {
     try {
       setScan(await fetchScan(id));
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not open scan");
-    }
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not open scan"); }
   }
 
   async function handleDelete(id: number) {
@@ -50,30 +89,77 @@ export default function App() {
       await removeScan(id);
       if (scan?.id === id) setScan(null);
       loadHistory();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not delete scan");
-    }
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not delete scan"); }
+  }
+
+  if (checkingSession) {
+    return <main className="grid min-h-screen place-items-center px-4"><p className="text-stone-600">Checking your session…</p></main>;
+  }
+
+  if (!user) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-stone-50 px-4 py-10">
+        <section className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-7 shadow-sm">
+          <p className="text-sm font-semibold uppercase tracking-wider text-emerald-700">Shelf Scanner</p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-stone-900">
+            {authMode === "login" ? "Welcome back" : "Create your account"}
+          </h1>
+          <p className="mt-2 text-stone-600">Sign in to scan books and keep your own private reading history.</p>
+          <form className="mt-6 space-y-4" onSubmit={handleAuth}>
+            {authMode === "register" && (
+              <label className="block text-sm font-medium text-stone-700">
+                Name
+                <input required minLength={2} maxLength={80} autoComplete="name" value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2.5 outline-none focus:border-emerald-600" />
+              </label>
+            )}
+            <label className="block text-sm font-medium text-stone-700">
+              Email
+              <input required type="email" autoComplete="email" value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2.5 outline-none focus:border-emerald-600" />
+            </label>
+            <label className="block text-sm font-medium text-stone-700">
+              Password
+              <input required type="password" minLength={8} maxLength={72}
+                autoComplete={authMode === "register" ? "new-password" : "current-password"}
+                value={password} onChange={(e) => setPassword(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2.5 outline-none focus:border-emerald-600" />
+              {authMode === "register" && <span className="mt-1 block text-xs text-stone-500">Use at least 8 characters.</span>}
+            </label>
+            {authError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{authError}</p>}
+            <button disabled={authLoading} className="w-full rounded-lg bg-emerald-700 px-4 py-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">
+              {authLoading ? "Please wait…" : authMode === "login" ? "Sign in" : "Create account"}
+            </button>
+          </form>
+          <p className="mt-5 text-center text-sm text-stone-600">
+            {authMode === "login" ? "New to Shelf Scanner?" : "Already have an account?"}{" "}
+            <button className="font-semibold text-emerald-700 hover:underline"
+              onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthError(null); }}>
+              {authMode === "login" ? "Create an account" : "Sign in"}
+            </button>
+          </p>
+        </section>
+      </main>
+    );
   }
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-10">
-      <header>
-        <h1 className="text-3xl font-bold tracking-tight">AI-Powered Shelf Scanner</h1>
-        <p className="mt-1 text-stone-600">
-          Photograph your bookshelf. We read the spines and suggest what to read next.
-        </p>
-      </header>
-
-      <UploadZone loading={loading} onScan={handleScan} />
-
-      {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-700">
-          {error}
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">AI-Powered Shelf Scanner</h1>
+          <p className="mt-1 text-stone-600">Photograph your bookshelf. We read the spines and suggest what to read next.</p>
         </div>
-      )}
-
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-stone-600">Signed in as <strong>{user.name}</strong></span>
+          <button onClick={handleLogout} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-medium hover:bg-stone-50">Sign out</button>
+        </div>
+      </header>
+      <UploadZone loading={loading} onScan={handleScan} />
+      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-700">{error}</div>}
       {scan && <ScanResult scan={scan} />}
-
       <History items={history} onOpen={handleOpen} onDelete={handleDelete} />
     </main>
   );
