@@ -3,18 +3,28 @@ import express from "express";
 import cors from "cors";
 import { initDb } from "./config/db.js";
 import scanRoutes from "./routes/scanRoutes.js";
+import authRoutes from "./routes/authRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+app.set("trust proxy", 1);
 
 const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
   .split(",")
-  .map((origin) => origin.trim())
+  .map((origin) => origin.trim().replace(/\/$/, ""))
   .filter(Boolean);
-app.use(cors({ origin: allowedOrigins }));
+
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ""))) return callback(null, true);
+    return callback(new Error("Origin is not allowed by CORS."));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+app.use("/api/auth", authRoutes);
 app.use("/api/scans", scanRoutes);
 
 // Consistent JSON errors for upload and server failures.
@@ -25,6 +35,9 @@ app.use((err, _req, res, _next) => {
   }
   if (err.message?.startsWith("Only JPG")) {
     return res.status(415).json({ error: err.message });
+  }
+  if (err.message?.includes("CORS")) {
+    return res.status(403).json({ error: "This website is not allowed to access the API." });
   }
   return res.status(400).json({ error: err.message || "Bad request." });
 });
