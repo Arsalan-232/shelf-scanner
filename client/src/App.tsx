@@ -108,7 +108,7 @@ export default function App() {
 
             <div className="relative z-10">
               <p className="text-xl font-bold tracking-wide">
-                📚 SHELF SCANNER
+                📚 AI POWERED SHELF SCANNER
               </p>
               <p className="mt-2 text-sm text-emerald-200">
                 YOUR PERSONAL AI LIBRARY
@@ -154,7 +154,7 @@ export default function App() {
                 transition={{ duration: 0.6 }}
               >
                 <p className="text-sm font-semibold uppercase tracking-widest text-emerald-700">
-                  Welcome to Shelf Scanner
+                  Welcome to AI Powered Shelf Scanner
                 </p>
 
                 <h2 className="mt-3 text-3xl font-bold tracking-tight text-stone-900">
@@ -241,7 +241,7 @@ export default function App() {
 
                 <p className="mt-7 text-center text-sm text-stone-500">
                   {authMode === "login"
-                    ? "New to Shelf Scanner?"
+                    ? "New to AI Powered Shelf Scanner?"
                     : "Already have an account?"}{" "}
 
                   <button
